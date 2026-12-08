@@ -1,0 +1,113 @@
+name: mOTA Release
+
+# Fork releases. They mirror upstream's three releases per version (repeater / companion / room-server) but
+# build ONLY the boards that carry mOTA (tools/mota/ota_boards.txt) -- every other board is identical to
+# upstream and is downloaded from there.
+#
+#   git tag repeater-v1.19.0.mota1 && git push origin repeater-v1.19.0.mota1
+#
+# The tag is the upstream tag plus ".motaN". Upstream's own build-*-firmwares workflows match the same
+# tags, so they are disabled in the fork's settings (gh workflow disable ...): only this one runs.
+
+permissions:
+  contents: write
+
+on:
+  push:
+    tags:
+      - 'repeater-v*.mota*'
+      - 'companion-v*.mota*'
+      - 'room-server-v*.mota*'
+
+jobs:
+
+  generate-build-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.targets.outputs.targets }}
+      title: ${{ steps.targets.outputs.title }}
+      upstream_tag: ${{ steps.targets.outputs.upstream_tag }}
+    steps:
+
+      - name: Clone Repo
+        uses: actions/checkout@v6
+
+      - name: Setup Build Environment
+        uses: ./.github/actions/setup-build-environment
+
+      - name: Get Build Targets
+        id: targets
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          case "$TAG" in
+            repeater-*)    TYPE=repeater;    TITLE="Repeater Firmware" ;;
+            companion-*)   TYPE=companion;   TITLE="Companion Firmware" ;;
+            room-server-*) TYPE=room-server; TITLE="Room Server Firmware" ;;
+          esac
+          # upstream's list for this firmware type, restricted to the mOTA-enabled envs
+          /usr/bin/env bash build.sh get-${TYPE}-firmwares-to-build | sort -u > all.txt
+          python3 tools/mota/gen_targets.py --list | sort -u > ota.txt
+          JSON_ARRAY=$(comm -12 all.txt ota.txt | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          echo "targets=$JSON_ARRAY" >> $GITHUB_OUTPUT
+          echo "title=$TITLE" >> $GITHUB_OUTPUT
+          echo "upstream_tag=${TAG%.mota*}" >> $GITHUB_OUTPUT
+
+  build:
+    needs: generate-build-matrix
+    runs-on: ubuntu-latest
+    continue-on-error: true # don't fail entire build if one board fails to build
+    strategy:
+      matrix:
+        target: ${{ fromJson(needs.generate-build-matrix.outputs.targets) }}
+      fail-fast: false
+    steps:
+
+      - name: Clone Repo
+        uses: actions/checkout@v6
+
+      - name: Setup Build Environment
+        uses: ./.github/actions/setup-build-environment
+
+      - name: Build Firmware
+        env:
+          FIRMWARE_VERSION: ${{ env.GIT_TAG_VERSION }}
+        run: /usr/bin/env bash build.sh build-firmware ${{ matrix.target }}
+
+      - name: Upload Workflow Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: "${{ matrix.target }}"
+          path: out
+
+  create-release:
+    needs: [generate-build-matrix, build]
+    runs-on: ubuntu-latest
+    steps:
+
+      - name: Clone Repo
+        uses: actions/checkout@v6
+
+      - name: Setup Build Environment
+        uses: ./.github/actions/setup-build-environment
+
+      - name: Download All Artifacts
+        uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+          path: out
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v3
+        with:
+          name: "${{ needs.generate-build-matrix.outputs.title }} ${{ env.GIT_TAG_VERSION }} (mOTA)"
+          body: |
+            Upstream **${{ needs.generate-build-matrix.outputs.upstream_tag }}** plus mOTA (firmware updates over LoRa).
+
+            Only boards that carry mOTA are built here, with the same file names as upstream plus the `.motaN` suffix. For any other board use the upstream release: https://github.com/meshcore-dev/MeshCore/releases/tag/${{ needs.generate-build-matrix.outputs.upstream_tag }}
+
+            - ESP32: `<board>-<version>-<sha>-merged.bin` for a first flash, `<board>-<version>-<sha>.bin` for an update.
+            - nRF52: `.uf2` (drag and drop) or `.zip` (DFU). Installing an update received over LoRa needs the OTAFIX bootloader; without it the node still relays and seeds.
+
+            Guide: https://github.com/${{ github.repository }}/blob/mota/docs/ota_user_guide.md
+          draft: false
+          files: out/*

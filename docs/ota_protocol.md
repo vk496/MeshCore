@@ -992,11 +992,11 @@ git push origin repeater-vX.Y.Z.mota1 companion-vX.Y.Z.mota1 room-server-vX.Y.Z.
 ```
 
 **Releases mirror upstream's.** Upstream publishes three releases per version (`repeater-vX.Y.Z`,
-`companion-vX.Y.Z`, `room-server-vX.Y.Z`), built by its tag-triggered workflows. The fork uses the same
-workflows unchanged: pushing `<upstream-tag>.motaN` builds the same boards and creates the matching release,
-with the same asset names plus the suffix (`Heltec_v3_repeater-v1.19.0.mota1-<sha>.bin`). `N` counts fork
-releases on that upstream version and is part of the firmware version: `v1.19.0.mota2` packs as `1.19.0.2`
-in the manifest, so a fork re-release on the same upstream base still compares newer for auto-fetch. (The
-suffix is joined with a dot because upstream's workflow takes the version as everything after the tag's last
-`-`.) The workflow leaves the release as a draft; publish it with
-`gh release edit <tag> --draft=false` once the builds have finished.
+`companion-vX.Y.Z`, `room-server-vX.Y.Z`). Pushing `<upstream-tag>.motaN` runs `.github/workflows/mota-release.yml`,
+which publishes the matching fork release with **only the boards that carry mOTA** (upstream's board list for
+that firmware type, restricted to `gen_targets.py --list`); the files have upstream's names plus the suffix
+(`Heltec_v3_repeater-v1.19.0.mota1-<sha>.bin`). Every other board is identical to upstream and is downloaded
+there. `N` counts fork releases on that upstream version and is part of the firmware version:
+`v1.19.0.mota2` packs as `1.19.0.2` in the manifest, so a fork re-release on the same upstream base still
+compares newer for auto-fetch. Upstream's own `build-*-firmwares` workflows match the same tags, so they are
+disabled in the fork's repository settings (`gh workflow disable`), not edited.
