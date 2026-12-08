@@ -82,6 +82,11 @@ jobs:
   create-release:
     needs: [generate-build-matrix, build]
     runs-on: ubuntu-latest
+    # the three release tags are pushed together; uploading ~500 files at once trips GitHub's secondary
+    # rate limit, so the uploads take turns
+    concurrency:
+      group: mota-release-upload
+      cancel-in-progress: false
     steps:
 
       - name: Clone Repo
